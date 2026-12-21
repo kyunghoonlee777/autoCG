@@ -37,7 +37,71 @@ Before using autoCG, following things should be prepared:
     >> export CALCULATOR=orca (If uses want to use orca program)
     ```
     
-    Currently, only gaussian and orca program are available for autoCG!
+    The original command line interface supports Gaussian and ORCA. The optional
+    xTB workflow below uses the Python API.
+
+## Optional xTB workflow for R/P generation and TS search
+
+AutoCG also provides a transition state search using xTB and Sella
+starting from either generator's aligned R/P pair. Install ASE and
+Sella, make the `xtb` executable available on `PATH`, and put the
+parent of the `autoCG` directory on `PYTHONPATH`. The shared generator
+also imports RDKit and cclib.
+
+This Diels–Alder example uses zero-based atom indices for the two forming
+bonds. Run it in a fresh directory. The UFF generator uses restrained UFF
+for the structures and xTB single points for the endpoint energies. To use
+the original staged generator with xTB gradients, replace `generate_uff`
+with `generate` in the import.
+
+```python
+from autoCG import chem
+from autoCG.Calculator.xtb import XTB
+from autoCG.generate_uff import GuessGenerator
+
+generator = GuessGenerator(calculator=XTB())
+pairs, changes, mapping, matches = generator.get_oriented_RPs(
+    chem.Intermediate("C=CC=C.C=[CH2]"),
+    chem.Intermediate("C1C=CCCC1"),
+    reaction_info={"f": [(0, 5), (3, 4)], "b": []},
+    chg=0,
+    multiplicity=1,
+    save_directory="guesses",
+)
+if not matches or not all(matches[0]):
+    raise RuntimeError("Check the first R/P pair before starting the TS search")
+```
+
+To search from the first pair, choose a new output directory. Give each
+changing bond as two zero-based indices and an initial distance in Å
+between its endpoint lengths. Use the atom numbering in the output pair,
+which can change when spectator molecules are removed. The example uses
+2.25 Å for both forming C–C bonds. Adjust these guesses for other reactions.
+The default charge and multiplicity are 0 and 1. Use `--chg` and
+`--multiplicity` to override them.
+
+```bash
+python -m autoCG.search_ts guesses/1/R.xyz guesses/1/P.xyz ts \
+    --bond 0 5 2.25 --bond 3 4 2.25
+```
+
+The XYZ files must share the same atom mapping. The search aligns the
+product to the reactant and relaxes the product geometry at the specified
+distances using xTB. It then releases all constraints and runs a first-order
+saddle search with Sella. The final force tolerance is 0.015 eV/Å.
+
+The output includes `guess.xyz`, `candidate.xyz` and xTB harmonic
+frequencies in `frequencies_cm-1.txt`. The command fails on nonconvergence
+or if the candidate does not have exactly one imaginary frequency. A
+different saddle can also pass this check. Inspect the imaginary mode in
+`g98.out` for the intended bond changes and confirm the endpoints with a
+separate IRC calculation before assigning the TS.
+
+In a single run of this example, both generators led to a candidate with
+one imaginary mode near 393i cm⁻¹. Both forming C–C bonds moved together.
+Displacing each candidate along the mode in opposite directions and
+relaxing with xTB recovered the expected R/P connectivity. This check
+was performed separately from the search command.
     
 
 # Executing AutoCG
